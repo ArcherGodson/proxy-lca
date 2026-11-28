@@ -1,0 +1,533 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Proxy for Low-connectivity areas — Dashboard</title>
+<style>
+  :root {
+    --bg: #f4f6fb; --card: #ffffff; --text: #1c2333; --muted: #6b7280;
+    --border: #e2e8f0; --accent: #4f46e5; --accent2: #7c3aed;
+    --ok: #16a34a; --dead: #dc2626; --warn: #d97706;
+    --shadow: 0 1px 3px rgba(0,0,0,.08);
+  }
+  html.dark {
+    --bg: #0f1420; --card: #1a2235; --text: #e5e9f2; --muted: #8b94a7;
+    --border: #2a3550; --accent: #818cf8; --accent2: #a78bfa;
+    --ok: #4ade80; --dead: #f87171; --warn: #fbbf24;
+    --shadow: 0 1px 3px rgba(0,0,0,.4);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { font-family: -apple-system, "Segoe UI", Roboto, sans-serif; background: var(--bg); color: var(--text); padding: 20px; transition: background .3s, color .3s; }
+  .wrap { max-width: 1200px; margin: 0 auto; }
+  header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; flex-wrap: wrap; gap: 10px; }
+  h1 { font-size: 22px; font-weight: 700; }
+  h1 span { background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .controls { display: flex; gap: 8px; align-items: center; }
+  button { border: none; border-radius: 8px; padding: 8px 14px; font-size: 13px; font-weight: 600; cursor: pointer; transition: opacity .15s, transform .1s; }
+  button:hover { opacity: .85; } button:active { transform: scale(.97); }
+  .btn-primary { background: var(--accent); color: #fff; }
+  .btn-ghost { background: var(--card); color: var(--text); border: 1px solid var(--border); }
+  .btn-warn { background: var(--warn); color: #fff; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 20px; }
+  .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; box-shadow: var(--shadow); }
+  .card .label { font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 6px; }
+  .card .value { font-size: 24px; font-weight: 700; }
+  .card .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 20px; font-size: 12px; font-weight: 600; }
+  .badge.ok { background: color-mix(in srgb, var(--ok) 15%, transparent); color: var(--ok); }
+  .badge.bad { background: color-mix(in srgb, var(--dead) 15%, transparent); color: var(--dead); }
+  .badge.warn { background: color-mix(in srgb, var(--warn) 15%, transparent); color: var(--warn); }
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; box-shadow: var(--shadow); overflow: hidden; }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; padding: 14px 16px; border-bottom: 1px solid var(--border); flex-wrap: wrap; gap: 8px; }
+  .panel-head h2 { font-size: 15px; }
+  .panel-head .meta { font-size: 12px; color: var(--muted); }
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  th { text-align: left; padding: 10px 16px; font-size: 11px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--bg) 50%, var(--card)); position: sticky; top: 0; }
+  td { padding: 9px 16px; border-bottom: 1px solid var(--border); }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: color-mix(in srgb, var(--accent) 4%, transparent); }
+  .mono { font-family: "SF Mono", Menlo, monospace; font-size: 12px; }
+  .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; }
+  .dot.ok { background: var(--ok); } .dot.bad { background: var(--dead); } .dot.unk { background: var(--muted); }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+  .badge.pulse { animation: pulse 1.2s ease-in-out infinite; }
+  .btn-icon { padding: 3px 8px; font-size: 12px; line-height: 1; border-radius: 6px; }
+  .scroll { max-height: 520px; overflow-y: auto; }
+  .empty { padding: 40px; text-align: center; color: var(--muted); }
+  .toast { position: fixed; bottom: 20px; right: 20px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 18px; font-size: 13px; box-shadow: var(--shadow); opacity: 0; transition: opacity .3s; pointer-events: none; z-index: 99; }
+  .toast.show { opacity: 1; }
+  .filters { display: flex; gap: 6px; }
+  .filters button { padding: 5px 12px; font-size: 12px; border-radius: 20px; }
+  .filters button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  thead th { cursor: pointer; user-select: none; }
+  thead th .arr { font-size: 10px; margin-left: 4px; }
+  thead tr:first-child th { top: 0; height: 38px; box-sizing: border-box; }
+  .frow th { top: 38px; padding: 4px 10px; cursor: default; }
+  .frow input { width: 100%; min-width: 60px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font-size: 11px; font-family: inherit; }
+  .frow input:focus { outline: none; border-color: var(--accent); }
+  @media (max-width: 640px) { body { padding: 12px; } .card .value { font-size: 20px; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>⚡ Proxy for <span>Low-connectivity areas</span></h1>
+    <div class="controls">
+      <span class="meta" id="lastUpdate" style="font-size:12px;color:var(--muted)"></span>
+      <button class="btn-ghost" id="themeBtn" onclick="toggleTheme()">🌓 Тема</button>
+      <button class="btn-warn" onclick="act('/api/health-check','Health-check запущен')">♥ Проверить</button>
+      <button class="btn-primary" onclick="act('/api/sync','Синхронизация запущена')">⟳ Синхронизировать</button>
+    </div>
+  </header>
+
+  <div class="tabs" style="display:flex;gap:6px;margin-bottom:14px;align-items:center">
+    <button class="btn-ghost active" data-t="dash" onclick="switchTab('dash',this)">Дашборд</button>
+    <button class="btn-ghost" data-t="log" onclick="switchTab('log',this)">Журнал</button>
+    <button class="btn-ghost" data-t="req" onclick="switchTab('req',this)">Запросы</button>
+    <button class="btn-ghost" data-t="settings" onclick="switchTab('settings',this)" style="margin-left:auto">⚙ Настройки</button>
+  </div>
+
+  <div id="dashContent">
+  <div class="grid" id="stats"></div>
+
+  <div class="panel">
+    <div class="panel-head">
+      <h2>Пул прокси</h2>
+      <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+        <div class="filters">
+          <button class="btn-ghost active" data-f="all" onclick="setFilter('all',this)">Все</button>
+          <button class="btn-ghost" data-f="alive" onclick="setFilter('alive',this)">Живые</button>
+          <button class="btn-ghost" data-f="dead" onclick="setFilter('dead',this)">Мёртвые</button>
+        </div>
+        <span class="meta" id="poolMeta"></span>
+      </div>
+    </div>
+    <div class="scroll">
+      <table id="poolTable">
+        <thead><tr>
+          <th>Прокси</th><th>Протокол</th><th>Ping</th><th>Ранг</th>
+          <th>Добавлен</th><th>Health check</th><th>Проверен</th><th>Статус</th>
+        </tr></thead>
+        <tbody id="poolBody"><tr><td colspan="9" class="empty">Загрузка…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  </div>
+
+  <div class="panel" id="reqPanel" style="display:none;margin-top:14px">
+    <div class="panel-head"><h2>Запросы пользователей</h2><span class="meta" id="reqMeta"></span></div>
+    <div class="scroll" style="max-height:480px">
+      <table id="reqTable">
+        <thead><tr><th>Время</th><th>Протокол</th><th>Клиент</th><th>Уровень</th><th>Запрос</th></tr></thead>
+        <tbody id="reqBody"><tr><td colspan="5" class="empty">Загрузка…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="panel" id="settingsPanel" style="display:none;margin-top:14px">
+    <div class="panel-head"><h2>Настройки</h2><button class="btn-primary" onclick="saveSettings()">💾 Сохранить</button></div>
+    <div style="padding:16px;display:grid;gap:14px">
+      <div>
+        <label style="font-size:12px;color:var(--muted);display:block;margin-bottom:6px">Источники прокси (по одному URL на строку)</label>
+        <textarea id="set_sources" rows="4" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:10px;font-family:monospace;font-size:12px;resize:vertical"></textarea>
+      </div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Sync интервал (сек)</label><input id="set_sync_interval" type="number" min="60" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Health-check интервал (сек)</label><input id="set_health_interval" type="number" min="60" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Параллельных проверок</label><input id="set_hc_concurrency" type="number" min="1" max="500" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Размер пачки проверки</label><input id="set_hc_batch" type="number" min="1" max="500" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Ensure pool интервал (сек)</label><input id="set_ensure_interval" type="number" min="30" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Pool guard интервал (сек)</label><input id="set_guard_interval" type="number" min="10" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Мин. пул (sync)</label><input id="set_min_pool" type="number" min="1" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Макс. пул</label><input id="set_max_pool" type="number" min="10" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Порог живых при запросе</label><input id="set_low_alive" type="number" min="1" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+      </div>
+      <div class="sub" style="font-size:12px;color:var(--muted)">Настройки применяются без рестарта. Sync-источники: TXT (ip:port или scheme://ip:port) или JSON.</div>
+    </div>
+  </div>
+
+  <div class="panel" id="logPanel" style="display:none;margin-top:14px">
+    <div class="panel-head"><h2>Журнал событий</h2><span class="meta" id="logMeta"></span></div>
+    <div class="scroll" style="max-height:480px">
+      <table id="eventTable">
+        <thead><tr><th>Время</th><th>Тип</th><th>Клиент</th><th>Уровень</th><th>Сообщение</th></tr></thead>
+        <tbody id="eventBody"><tr><td colspan="5" class="empty">Загрузка…</td></tr></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+let filter = 'all', poolCache = {}, lastDataOk = null, backendDown = false;
+
+function markOk() {
+  lastDataOk = Date.now();
+  if (backendDown) { backendDown = false; toast('Связь с backend восстановлена'); }
+}
+function markFail() {
+  if (!backendDown) {
+    backendDown = true;
+    const t = lastDataOk ? new Date(lastDataOk).toLocaleTimeString('ru-RU') : 'никогда';
+    toast(`Backend недоступен. Данные от ${t}`);
+  }
+}
+
+// --- Тема ---
+function applyTheme(t) {
+  document.documentElement.classList.toggle('dark', t === 'dark');
+  localStorage.setItem('theme', t);
+}
+function toggleTheme() {
+  applyTheme(document.documentElement.classList.contains('dark') ? 'light' : 'dark');
+}
+applyTheme(localStorage.getItem('theme') ||
+  (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+
+// --- Утилиты ---
+const fmtTime = iso => iso ? new Date(iso).toLocaleString('ru-RU', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '—';
+const fmtUptime = s => {
+  s = Math.floor(s);
+  const d = Math.floor(s/86400), h = Math.floor(s%86400/3600), m = Math.floor(s%3600/60);
+  return d ? `${d}д ${h}ч` : h ? `${h}ч ${m}м` : `${m}м ${s%60}с`;
+};
+function toast(msg) {
+  const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+  setTimeout(() => t.classList.remove('show'), 3000);
+}
+async function act(url, msg) {
+  try { await fetch(url, {method:'POST'}); toast(msg); setTimeout(refresh, 1500); }
+  catch(e) { toast('Ошибка: ' + e.message); }
+}
+function setFilter(f, btn) {
+  filter = f;
+  document.querySelectorAll('.filters button').forEach(b => b.classList.toggle('active', b === btn));
+  renderPool();
+}
+
+// --- Generic table engine: сортировка по заголовку + фильтр-строка ---
+const T = {}; // name -> {cols, sort, dir, filters, tbodyId, metaId, empty}
+
+function initTable(name, tableId, cols) {
+  const thead = document.querySelector('#' + tableId + ' thead');
+  thead.innerHTML =
+    '<tr>' + cols.map(c =>
+      `<th data-k="${c.key}" onclick="sortBy('${name}','${c.key}')">${c.label}<span class="arr"></span></th>`
+    ).join('') + '</tr>' +
+    `<tr class="frow"><th colspan="${cols.length}"><input data-k="*" oninput="setFT('${name}','*',this.value)" placeholder="фильтр по всем полям"></th></tr>`;
+  T[name] = {cols, sort: cols[0].key, dir: 1, filters: {}};
+}
+
+function sortBy(name, key) {
+  const st = T[name];
+  if (st.sort === key) st.dir *= -1; else { st.sort = key; st.dir = 1; }
+  st.render();
+}
+
+function setFT(name, key, val) {
+  T[name].filters[key] = val;
+  T[name].render();
+}
+
+function tableRows(name, rows) {
+  const st = T[name];
+  const q = (st.filters['*'] || '').toLowerCase();
+  let out = rows.filter(r => {
+    if (!q) return true;
+    return st.cols.some(c => String(c.text ? c.text(r) : c.val(r)).toLowerCase().includes(q));
+  });
+  if (st.sort) {
+    const c = st.cols.find(x => x.key === st.sort);
+    out = [...out].sort((a, b) => {
+      const av = c.val(a), bv = c.val(b);
+      let cmp;
+      if (typeof av === 'number' && typeof bv === 'number') cmp = av - bv;
+      else cmp = String(av ?? '').localeCompare(String(bv ?? ''), 'ru');
+      return st.dir * cmp;
+    });
+  }
+  return out;
+}
+
+function updateHead(name, tableId) {
+  const st = T[name];
+  document.querySelectorAll('#' + tableId + ' thead tr:first-child th').forEach((th, i) => {
+    const s = th.querySelector('.arr');
+    if (s) s.textContent = st.cols[i] && st.cols[i].key === st.sort ? (st.dir > 0 ? '▲' : '▼') : '';
+  });
+}
+
+const fmtDT = ts => ts ? new Date(ts * 1000).toLocaleString('ru-RU', {day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'}) : '—';
+
+// --- Stats ---
+async function refreshStats() {
+  try {
+    const [stats, health] = await Promise.all([
+      fetch('/api/stats').then(r => r.json()),
+      fetch('/api/health').then(r => r.json()).catch(() => ({})),
+    ]);
+    const hc = stats.health_check || {};
+    const srv = serverStatus(stats);
+    $('#stats').innerHTML = `
+      <div class="card" id="serverCard"><div class="label">Сервер</div><div class="value" style="font-size:18px">
+        <span class="badge ${srv.cls}">${srv.text}</span></div>
+        <div class="sub">uptime ${fmtUptime(stats.uptime_seconds)}</div></div>
+      <div class="card"><div class="label">Пул</div><div class="value">${stats.pool_size}</div>
+        <div class="sub">${stats.working_pool_size} валидных</div></div>
+      <div class="card"><div class="label">Ping средний</div><div class="value">${Math.round(stats.avg_latency_ms)}<small style="font-size:13px;color:var(--muted)"> мс</small></div>
+        <div class="sub">лучший ${Math.round(stats.best_latency_ms)} мс</div></div>
+      <div class="card"><div class="label">Squid</div><div class="value">
+        <span class="badge ${stats.squid_running ? 'ok' : 'bad'}">${stats.squid_running ? 'OK' : 'DOWN'}</span></div>
+        <div class="sub">API ${health.status || '?'}</div></div>
+      <div class="card"><div class="label">Синхронизация</div><div class="value" style="font-size:18px">
+        <span class="badge ${stats.synced ? 'ok' : 'bad'}">${stats.synced ? 'синхронизирован' : 'нет'}</span></div>
+        <div class="sub">${fmtTime(stats.last_sync)}</div></div>
+      <div class="card"><div class="label">Health-check</div><div class="value" style="font-size:18px;display:flex;align-items:center;gap:8px">
+        <span class="badge ${hc.in_progress ? 'warn pulse' : 'ok'}">${hc.in_progress ? 'проверяется' : 'готов'}</span>
+        <button class="btn-ghost btn-icon" title="Проверить сейчас" onclick="act('/api/health-check','Проверка запущена')">✓</button></div>
+        <div class="sub">${hc.alive_count || 0} живых / ${hc.dead_count || 0} мёртвых${hc.concurrency ? ` · ${hc.concurrency} потоков` : ''}</div></div>
+      <div class="card"><div class="label">Обновлено</div><div class="value" style="font-size:15px">${new Date().toLocaleTimeString('ru-RU')}</div>
+        <div class="sub">каждые 10 сек</div></div>`;
+    markOk();
+  } catch(e) {
+    markFail();
+    const card = document.getElementById('serverCard');
+    if (card) card.innerHTML = `<div class="label">Сервер</div><div class="value" style="font-size:18px">
+      <span class="badge bad">офлайн</span></div>
+      <div class="sub">нет связи с backend</div>`;
+    console.error(e);
+  }
+}
+
+// Статус сервера: офлайн / обновление (sync) / проверка (health) / онлайн
+function serverStatus(stats) {
+  if (backendDown) return {cls: 'bad', text: 'офлайн'};
+  if (stats.sync_running) return {cls: 'warn pulse', text: 'обновление'};
+  const hc = stats.health_check || {};
+  if (hc.in_progress) return {cls: 'warn pulse', text: 'проверка'};
+  return {cls: 'ok', text: 'онлайн'};
+}
+
+// --- Pool ---
+const manualChecking = new Set(); // ключи 'ip:port', проверяемые кнопкой ✓
+const isChecking = p => p.checking || p.last_check_status === 'checking' || manualChecking.has(`${p.ip}:${p.port}`);
+function statusBadge(p) {
+  if (isChecking(p)) return '<span class="dot unk"></span><span class="badge warn pulse">проверяется</span>';
+  if (p.last_check_status === 'alive') return '<span class="dot ok"></span><span class="badge ok">живой</span>';
+  if (p.last_check_status === 'dead') return '<span class="dot bad"></span><span class="badge bad">мёртвый</span>';
+  if (p.last_check_status === 'synced') return '<span class="dot unk"></span><span class="badge warn">синхронизирован</span>';
+  return '<span class="dot unk"></span><span class="badge warn">не проверен</span>';
+}
+function hcBadge(p) {
+  if (isChecking(p))
+    return '<span class="badge warn pulse" style="font-size:11px">…</span>';
+  if (p.last_check_status === 'alive') {
+    const ms = p.remote_latency_ms;
+    return Number.isFinite(ms)
+      ? `<span class="badge ok" style="font-size:11px">${Math.round(ms)} мс</span>`
+      : '<span class="badge ok" style="font-size:11px">ok</span>';
+  }
+  if (p.last_check_status === 'dead')
+    return `<span class="badge bad" style="font-size:11px">fail</span>`;
+  return '<span style="color:var(--muted)">—</span>';
+}
+function hcCell(p) {
+  return `${hcBadge(p)} <button class="btn-ghost btn-icon" title="Проверить сейчас" onclick="checkOne('${p.ip}',${p.port},this)">✓</button>`;
+}
+async function checkOne(ip, port, btn) {
+  const key = `${ip}:${port}`;
+  btn.disabled = true;
+  manualChecking.add(key);
+  renderPool();
+  try {
+    const r = await fetch('/api/check-proxy', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ip, port}),
+    });
+    const d = await r.json();
+    if (d.status === 'ok') {
+      toast(`${ip}:${port} — ${d.valid ? 'живой' : 'мёртвый'}${d.latency_ms != null ? ` (${Math.round(d.latency_ms)}мс)` : ''}`);
+    } else {
+      toast('Ошибка: ' + (d.message || ''));
+    }
+    refreshPool();
+  } catch(e) { toast('Ошибка: ' + e.message); }
+  finally { manualChecking.delete(key); btn.disabled = false; renderPool(); }
+}
+function statusText(p) {
+  return {alive:'живой', dead:'мёртвый', synced:'синхронизирован', checking:'проверяется', unknown:'не проверен'}[p.last_check_status] || 'не проверен';
+}
+function hcText(p) {
+  if (p.checking || p.last_check_status === 'checking') return '';
+  if (p.last_check_status === 'alive')
+    return Number.isFinite(p.remote_latency_ms) ? `${Math.round(p.remote_latency_ms)} мс` : 'ok';
+  if (p.last_check_status === 'dead') return 'fail';
+  return '';
+}
+// Health check сортируется как число: живые — по времени ответа хоста, остальные — в конец
+const hcSortVal = p => (p.last_check_status === 'alive' && !isChecking(p)) ? numOrInf(p.remote_latency_ms) : Infinity;
+function protoBadge(p) {
+  const proto = p.protocol || 'http';
+  let cls = 'ok', extra = '';
+  if (proto === 'https') cls = 'warn';
+  else if (proto !== 'http') { cls = ''; extra = 'background:var(--accent);color:#fff;'; }
+  const squid = p.squid_usable ? ' <span style="color:var(--muted);font-size:10px" title="Используется Squid (HTTP-порт)">⇄squid</span>' : '';
+  return `<span class="badge ${cls}" style="font-size:11px;${extra}">${proto}</span>${squid}`;
+}
+const numOrInf = v => { const n = Number(v); return Number.isFinite(n) ? n : Infinity; };
+const POOL_COLS = [
+  {key:'proxy',   label:'Прокси',       val:r=>r.key,                                    text:r=>r.key,                          html:r=>`<td class="mono">${r.p.ip}:${r.p.port}</td>`},
+  {key:'proto',   label:'Протокол',     val:r=>r.p.protocol||'http',                     text:r=>r.p.protocol||'http',           html:r=>`<td>${protoBadge(r.p)}</td>`},
+  {key:'ping',    label:'Ping',         val:r=>numOrInf(r.p.latency_ms),                 text:r=>Number.isFinite(r.p.latency_ms)?Math.round(r.p.latency_ms)+' мс':'—', html:r=>`<td class="mono">${Number.isFinite(r.p.latency_ms)?Math.round(r.p.latency_ms)+' мс':'—'}</td>`},
+  {key:'rank',    label:'Ранг',         val:r=>numOrInf(r.p.rank),                       text:r=>'#'+(r.p.rank||'—'),             html:r=>`<td class="mono">#${r.p.rank}</td>`},
+  {key:'exitip',  label:'Внешний IP',   val:r=>r.p.exit_ip||'',                       text:r=>r.p.exit_ip||'',                  html:r=>`<td class="mono">${r.p.exit_ip || '—'}</td>`},
+  {key:'added',   label:'Добавлен',     val:r=>r.p.added_at||'',                         text:r=>fmtTime(r.p.added_at),          html:r=>`<td class="mono">${fmtTime(r.p.added_at)}</td>`},
+  {key:'hc',      label:'Health check', val:r=>hcSortVal(r.p),                             text:r=>hcText(r.p),                      html:r=>`<td>${hcCell(r.p)}</td>`},
+  {key:'checked', label:'Проверен',     val:r=>r.p.last_check_at||'',                    text:r=>fmtTime(r.p.last_check_at),     html:r=>`<td class="mono">${fmtTime(r.p.last_check_at)}</td>`},
+  {key:'status',  label:'Статус',       val:r=>r.p.last_check_status||'',                text:r=>statusText(r.p),                html:r=>`<td>${statusBadge(r.p)}</td>`},
+];
+
+function renderPool() {
+  const allRows = Object.entries(poolCache)
+    .filter(([k,p]) =>
+      filter === 'all' || (filter === 'alive' ? p.last_check_status === 'alive' : p.last_check_status === 'dead')
+    )
+    .map(([key,p]) => ({key, p}));
+  const rows = tableRows('pool', allRows);
+  $('#poolMeta').textContent = `${rows.length} из ${Object.keys(poolCache).length}`;
+  updateHead('pool', 'poolTable');
+  if (!rows.length) {
+    $('#poolBody').innerHTML = '<tr><td colspan="9" class="empty">Нет прокси</td></tr>';
+    return;
+  }
+  $('#poolBody').innerHTML = rows.map(r => `<tr>${POOL_COLS.map(c => c.html(r)).join('')}</tr>`).join('');
+}
+async function refreshPool() {
+  try {
+    const d = await fetch('/api/pool').then(r => r.json());
+    poolCache = d.proxies || {};
+    $('#lastUpdate').textContent = 'обновлено ' + new Date().toLocaleTimeString('ru-RU');
+    renderPool();
+    markOk();
+  } catch(e) { markFail(); console.error(e); }
+}
+
+// --- Журнал ---
+function switchTab(t, btn) {
+  document.querySelectorAll('.tabs button').forEach(b => b.classList.toggle('active', b === btn));
+  $('#dashContent').style.display = t === 'dash' ? '' : 'none';
+  $('#logPanel').style.display = t === 'log' ? '' : 'none';
+  $('#reqPanel').style.display = t === 'req' ? '' : 'none';
+  $('#settingsPanel').style.display = t === 'settings' ? '' : 'none';
+  if (t === 'log') refreshEvents();
+  if (t === 'req') refreshRequests();
+  if (t === 'settings') loadSettings();
+}
+
+// --- Настройки ---
+const SET_MAP = {
+  sync_sources: 'set_sources', sync_interval: 'set_sync_interval',
+  health_check_interval: 'set_health_interval', health_check_concurrency: 'set_hc_concurrency',
+  health_check_batch_size: 'set_hc_batch', ensure_pool_interval: 'set_ensure_interval',
+  pool_guard_interval: 'set_guard_interval',
+  min_pool_size: 'set_min_pool',
+  max_pool_size: 'set_max_pool', low_alive_threshold: 'set_low_alive',
+};
+async function loadSettings() {
+  try {
+    const d = await fetch('/api/settings').then(r => r.json());
+    const s = d.settings || {};
+    for (const [key, elId] of Object.entries(SET_MAP)) {
+      const el = document.getElementById(elId);
+      if (!el) continue;
+      const v = s[key];
+      el.value = key === 'sync_sources' ? (Array.isArray(v) ? v.join('\n') : v) : v;
+    }
+  } catch(e) { markFail(); }
+}
+async function saveSettings() {
+  const payload = {};
+  for (const [key, elId] of Object.entries(SET_MAP)) {
+    const el = document.getElementById(elId);
+    if (!el) continue;
+    payload[key] = key === 'sync_sources'
+      ? el.value.split('\n').map(u => u.trim()).filter(Boolean)
+      : parseInt(el.value, 10);
+  }
+  try {
+    const r = await fetch('/api/settings', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({settings: payload}),
+    });
+    const d = await r.json();
+    toast(d.status === 'ok' ? 'Настройки сохранены' : ('Ошибка: ' + (d.message || '')));
+  } catch(e) { toast('Ошибка сохранения: ' + e.message); }
+}
+const EV_COLS = [
+  {key:'time',    label:'Время',     val:e=>e.ts,                          text:e=>fmtDT(e.ts),                          html:e=>`<td class="mono">${fmtDT(e.ts)}</td>`},
+  {key:'kind',    label:'Тип',       val:e=>e.kind||'',                    text:e=>e.kind||'',                            html:e=>`<td>${e.kind === 'request'
+      ? `<span class="badge" style="font-size:11px;background:var(--accent);color:#fff">${e.proto || 'req'}</span>`
+      : `<span class="badge" style="font-size:11px;background:var(--border);color:var(--text)">${e.kind}</span>`}</td>`},
+  {key:'client',  label:'Клиент',    val:e=>e.client||'',                  text:e=>e.client||'—',                         html:e=>`<td>${e.client ? `<span class="mono">${e.client}</span>` : '—'}</td>`},
+  {key:'level',   label:'Уровень',   val:e=>e.level||'',                   text:e=>e.level||'',                           html:e=>`<td><span class="badge ${e.level === 'error' ? 'bad' : e.level === 'warn' ? 'warn' : 'ok'}" style="font-size:11px">${e.level}</span></td>`},
+  {key:'message', label:'Сообщение', val:e=>e.message||'',                 text:e=>e.message||'',                         html:e=>`<td>${e.message}</td>`},
+];
+const REQ_COLS = [
+  {key:'time',    label:'Время',     val:e=>e.ts,                          text:e=>fmtDT(e.ts),                          html:e=>`<td class="mono">${fmtDT(e.ts)}</td>`},
+  {key:'proto',   label:'Протокол',  val:e=>e.proto||'req',                text:e=>e.proto||'req',                        html:e=>`<td><span class="badge" style="font-size:11px;background:var(--accent);color:#fff">${e.proto || 'req'}</span></td>`},
+  {key:'client',  label:'Клиент',    val:e=>e.client||'',                  text:e=>e.client||'—',                         html:e=>`<td class="mono">${e.client || '—'}</td>`},
+  {key:'level',   label:'Уровень',   val:e=>e.level||'',                   text:e=>e.level||'',                           html:e=>`<td><span class="badge ${e.level === 'error' ? 'bad' : e.level === 'warn' ? 'warn' : 'ok'}" style="font-size:11px">${e.level}</span></td>`},
+  {key:'message', label:'Запрос',    val:e=>e.message||'',                 text:e=>e.message||'',                         html:e=>`<td>${e.message}</td>`},
+];
+let eventsCache = [], reqsCache = [];
+
+function renderEvents() {
+  const rows = tableRows('events', eventsCache);
+  updateHead('events', 'eventTable');
+  $('#eventBody').innerHTML = rows.length ? rows.map(e =>
+    `<tr>${EV_COLS.map(c => c.html(e)).join('')}</tr>`).join('')
+    : '<tr><td colspan="5" class="empty">Нет событий</td></tr>';
+}
+function renderRequests() {
+  const rows = tableRows('requests', reqsCache);
+  updateHead('requests', 'reqTable');
+  $('#reqBody').innerHTML = rows.length ? rows.map(e =>
+    `<tr>${REQ_COLS.map(c => c.html(e)).join('')}</tr>`).join('')
+    : '<tr><td colspan="5" class="empty">Нет запросов</td></tr>';
+}
+
+async function refreshEvents() {
+  try {
+    const d = await fetch('/api/events?limit=300').then(r => r.json());
+    eventsCache = d.events || [];
+    $('#logMeta').textContent = `${eventsCache.length} событий`;
+    renderEvents();
+  } catch(e) { console.error(e); }
+}
+
+async function refreshRequests() {
+  try {
+    const d = await fetch('/api/requests?limit=300').then(r => r.json());
+    reqsCache = d.requests || [];
+    $('#reqMeta').textContent = `${reqsCache.length} запросов`;
+    renderRequests();
+  } catch(e) { console.error(e); }
+}
+
+initTable('pool', 'poolTable', POOL_COLS);
+initTable('events', 'eventTable', EV_COLS);
+initTable('requests', 'reqTable', REQ_COLS);
+T.pool.render = renderPool;
+T.pool.sort = 'rank'; // дефолтная сортировка пула — по рангу
+T.events.render = renderEvents;
+T.requests.render = renderRequests;
+
+async function refresh() { await Promise.all([refreshStats(), refreshPool()]); if ($('#logPanel').style.display !== 'none') refreshEvents(); if ($('#reqPanel').style.display !== 'none') refreshRequests(); }
+refresh();
+setInterval(refresh, 10000);
+</script>
+</body>
+</html>

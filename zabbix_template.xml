@@ -1,0 +1,272 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<zabbix_export>
+    <version>7.0</version>
+    <groups>
+        <group>
+            <name>Proxy Services</name>
+        </group>
+    </groups>
+    <templates>
+        <template>
+            <template>ProxyForLCA</template>
+            <name>Proxy for Low-connectivity areas</name>
+            <description>Шаблон мониторинга proxy-lca</description>
+            <groups>
+                <group>
+                    <name>Proxy Services</name>
+                </group>
+            </groups>
+            <items>
+                <item>
+                    <name>API Health Status</name>
+                    <type>HTTP_AGENT</type>
+                    <key>proxy.api.health</key>
+                    <description>Проверка доступности API</description>
+                    <url>http://localhost:9000/api/health</url>
+                    <http_request_method>GET</http_request_method>
+                    <timeout>5s</timeout>
+                    <fields>
+                        <field>
+                            <name>jsonpath</name>
+                            <value>$..status</value>
+                        </field>
+                    </fields>
+                    <value_map>
+                        <name>proxy_api_status</name>
+                    </value_map>
+                    <triggers>
+                        <trigger>
+                            <expression>{last()}&lt;&gt;1</expression>
+                            <name>API недоступен</name>
+                            <severity>DISASTER</severity>
+                        </trigger>
+                    </triggers>
+                </item>
+                <item>
+                    <name>API Response Time</name>
+                    <type>HTTP_AGENT</type>
+                    <key>proxy.api.response_time</key>
+                    <description>Время ответа API в мс</description>
+                    <url>http://localhost:9000/api/health</url>
+                    <http_request_method>GET</http_request_method>
+                    <timeout>5s</timeout>
+                    <fields>
+                        <field>
+                            <name>jsonpath</name>
+                            <value>$..uptime_seconds</value>
+                        </field>
+                    </fields>
+                    <units>ms</units>
+                </item>
+                <item>
+                    <name>Proxy Pool Size</name>
+                    <type>HTTP_AGENT</type>
+                    <key>proxy.pool.size</key>
+                    <description>Количество прокси в пуле</description>
+                    <url>http://localhost:9000/api/stats</url>
+                    <http_request_method>GET</http_request_method>
+                    <timeout>5s</timeout>
+                    <fields>
+                        <field>
+                            <name>jsonpath</name>
+                            <value>$..pool_size</value>
+                        </field>
+                    </fields>
+                    <triggers>
+                        <trigger>
+                            <expression>{last()}=0</expression>
+                            <name>Пул прокси пуст</name>
+                            <severity>HIGH</severity>
+                        </trigger>
+                        <trigger>
+                            <expression>{last()}&lt;5</expression>
+                            <name>Мало прокси в пуле</name>
+                            <severity>WARNING</severity>
+                        </trigger>
+                    </triggers>
+                </item>
+                <item>
+                    <name>Proxy Avg Latency</name>
+                    <type>HTTP_AGENT</type>
+                    <key>proxy.pool.avg_latency</key>
+                    <description>Средняя задержка прокси в мс</description>
+                    <url>http://localhost:9000/api/stats</url>
+                    <http_request_method>GET</http_request_method>
+                    <timeout>5s</timeout>
+                    <fields>
+                        <field>
+                            <name>jsonpath</name>
+                            <value>$..avg_latency_ms</value>
+                        </field>
+                    </fields>
+                    <units>ms</units>
+                    <triggers>
+                        <trigger>
+                            <expression>{last()}&gt;5000</expression>
+                            <name>Высокая средняя задержка</name>
+                            <severity>AVERAGE</severity>
+                        </trigger>
+                    </triggers>
+                </item>
+                <item>
+                    <name>Proxy Best Latency</name>
+                    <type>HTTP_AGENT</type>
+                    <key>proxy.pool.best_latency</key>
+                    <description>Лучшая задержка в мс</description>
+                    <url>http://localhost:9000/api/stats</url>
+                    <http_request_method>GET</http_request_method>
+                    <timeout>5s</timeout>
+                    <fields>
+                        <field>
+                            <name>jsonpath</name>
+                            <value>$..best_latency_ms</value>
+                        </field>
+                    </fields>
+                    <units>ms</units>
+                </item>
+                <item>
+                    <name>Squid Running</name>
+                    <type>HTTP_AGENT</type>
+                    <key>proxy.squid.running</key>
+                    <description>Статус Squid (0=stopped, 1=running)</description>
+                    <url>http://localhost:9000/api/stats</url>
+                    <http_request_method>GET</http_request_method>
+                    <timeout>5s</timeout>
+                    <fields>
+                        <field>
+                            <name>jsonpath</name>
+                            <value>$..squid_running</value>
+                        </field>
+                    </fields>
+                    <value_map>
+                        <name>proxy_squid_status</name>
+                    </value_map>
+                    <triggers>
+                        <trigger>
+                            <expression>{last()}=0</expression>
+                            <name>Squid остановлен</name>
+                            <severity>HIGH</severity>
+                        </trigger>
+                    </triggers>
+                </item>
+                <item>
+                    <name>Last Sync Timestamp</name>
+                    <type>HTTP_AGENT</type>
+                    <key>proxy.sync.last_timestamp</key>
+                    <description>Временная метка последней синхронизации</description>
+                    <url>http://localhost:9000/api/stats</url>
+                    <http_request_method>GET</http_request_method>
+                    <timeout>5s</timeout>
+                    <fields>
+                        <field>
+                            <name>jsonpath</name>
+                            <value>$.last_sync</value>
+                        </field>
+                    </fields>
+                    <history>30d</history>
+                    <triggers>
+                        <trigger>
+                            <expression>({now()} - {str_to_epoch()}) &gt; 28800</expression>
+                            <name>Синхронизация не выполнялась &gt;8ч</name>
+                            <severity>AVERAGE</severity>
+                        </trigger>
+                    </triggers>
+                </item>
+                <item>
+                    <name>Container Uptime</name>
+                    <type>HTTP_AGENT</type>
+                    <key>proxy.uptime</key>
+                    <description>Время работы контейнера в секундах</description>
+                    <url>http://localhost:9000/api/health</url>
+                    <http_request_method>GET</http_request_method>
+                    <timeout>5s</timeout>
+                    <fields>
+                        <field>
+                            <name>jsonpath</name>
+                            <value>$..uptime_seconds</value>
+                        </field>
+                    </fields>
+                    <units>s</units>
+                    <history>30d</history>
+                </item>
+            </items>
+            <triggers>
+                <trigger>
+                    <expression>{ProxyForLCA:proxy.api.health.last()}&lt;&gt;1
+                    and {ProxyForLCA:proxy.api.health.last()}=#5</expression>
+                    <name>API недоступен &gt;5мин</name>
+                    <severity>DISASTER</severity>
+                    <manual_close>YES</manual_close>
+                </trigger>
+                <trigger>
+                    <expression>{ProxyForLCA:proxy.squid.running.last()}=0
+                    and {ProxyForLCA:proxy.squid.running.last()}=#3</expression>
+                    <name>Squid не работает &gt;3мин</name>
+                    <severity>HIGH</severity>
+                    <manual_close>YES</manual_close>
+                </trigger>
+            </triggers>
+            <graphs>
+                <graph>
+                    <name>Pool Size &amp; Latency</name>
+                    <width>900</width>
+                    <height>250</height>
+                    <yaxismin>0</yaxismin>
+                    <graph_items>
+                        <graph_item>
+                            <host>Proxy for Low-connectivity areas</host>
+                            <key>proxy.pool.size</key>
+                            <color>A6C7FF</color>
+                        </graph_item>
+                        <graph_item>
+                            <host>Proxy for Low-connectivity areas</host>
+                            <key>proxy.pool.avg_latency</key>
+                            <color>FFA6A6</color>
+                        </graph_item>
+                        <graph_item>
+                            <host>Proxy for Low-connectivity areas</host>
+                            <key>proxy.pool.best_latency</key>
+                            <color>96D696</color>
+                        </graph_item>
+                    </graph_items>
+                </graph>
+                <graph>
+                    <name>Squid Status</name>
+                    <width>900</width>
+                    <height>250</height>
+                    <graph_items>
+                        <graph_item>
+                            <host>Proxy for Low-connectivity areas</host>
+                            <key>proxy.squid.running</key>
+                            <color>96D696</color>
+                        </graph_item>
+                    </graph_items>
+                </graph>
+            </graphs>
+        </template>
+    </templates>
+    <value_maps>
+        <value_map>
+            <name>proxy_api_status</name>
+            <mappings>
+                <mapping>
+                    <value>ok</value>
+                    <newvalue>1</newvalue>
+                </mapping>
+            </mappings>
+        </value_map>
+        <value_map>
+            <name>proxy_squid_status</name>
+            <mappings>
+                <mapping>
+                    <value>0</value>
+                    <newvalue>0</newvalue>
+                </mapping>
+                <mapping>
+                    <value>1</value>
+                    <newvalue>1</newvalue>
+                </mapping>
+            </mappings>
+        </value_map>
+    </value_maps>
+</zabbix_export>

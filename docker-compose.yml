@@ -1,0 +1,37 @@
+version: "3.9"
+
+services:
+  proxy:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: proxy-lca
+    restart: unless-stopped
+    ports:
+      - "${SQUID_HTTP_PORT:-3128}:3128"
+      - "${SQUID_HTTPS_PORT:-8443}:8443"
+      - "${SQUID_SOCKS_PORT:-1080}:1080"
+      - "9000:9000"
+    volumes:
+      - ./data:/app/data
+      - ./certs:/app/certs
+      - squid-log:/var/log/squid
+    environment:
+      - SYNC_SOURCE_URL=https://raw.githubusercontent.com/proxifly/free-proxy-list/refs/heads/main/proxies/all/data.txt
+      - SYNC_INTERVAL=4h
+      - SQUID_HTTP_PORT=3128
+      - SQUID_HTTPS_PORT=8443
+      - SQUID_SOCKS_PORT=1080
+      - POOL_FILE=/app/data/proxy_pool.json
+      - MAX_POOL_SIZE=100
+      - PING_TIMEOUT=5
+      - MITM_CERT_DIR=/app/certs
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  squid-log:
