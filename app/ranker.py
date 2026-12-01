@@ -28,9 +28,12 @@ def rank_proxies(
     for group in groups.values():
         group.sort(key=lambda p: p.get("latency_ms", float("inf")))
 
+    # max_size <= 0 — без ограничений по размеру пула
+    limit = max_size if max_size > 0 else float("inf")
+
     ranked: list[dict[str, Any]] = []
     iters = [iter(g) for g in groups.values()]
-    while len(ranked) < max_size:
+    while len(ranked) < limit:
         progressed = False
         for it in iters:
             try:
@@ -38,7 +41,7 @@ def rank_proxies(
                 progressed = True
             except StopIteration:
                 pass
-            if len(ranked) >= max_size:
+            if len(ranked) >= limit:
                 break
         if not progressed:
             break
@@ -47,11 +50,11 @@ def rank_proxies(
     for i, proxy in enumerate(ranked):
         proxy["rank"] = i + 1
 
-    if len(proxies) > max_size:
+    if len(proxies) > limit:
         logger.info(
             "Пул обрезан: %d -> %d прокси (max_size=%d)",
             len(proxies),
-            max_size,
+            limit,
             max_size,
         )
     from collections import Counter

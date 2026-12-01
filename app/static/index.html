@@ -66,6 +66,18 @@
   .frow th { top: 38px; padding: 4px 10px; cursor: default; }
   .frow input { width: 100%; min-width: 60px; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; font-size: 11px; font-family: inherit; }
   .frow input:focus { outline: none; border-color: var(--accent); }
+  .overlay { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: none; align-items: center; justify-content: center; z-index: 100; }
+  .overlay.show { display: flex; }
+  .pcard { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px 24px; min-width: 360px; max-width: 520px; max-height: 82vh; overflow-y: auto; box-shadow: 0 12px 40px rgba(0,0,0,.35); }
+  .pcard h3 { margin: 0 0 14px; font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .pcard .prow { display: flex; justify-content: space-between; gap: 16px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+  .pcard .prow .k { color: var(--muted); flex-shrink: 0; }
+  .pcard .prow .v { text-align: right; word-break: break-all; }
+  .pcard .cltitle { color: var(--muted); font-size: 12px; margin: 14px 0 6px; }
+  .pcard .cli { font-family: ui-monospace, monospace; font-size: 12px; padding: 3px 0; }
+  .q { display: inline-flex; align-items: center; justify-content: center; width: 15px; height: 15px; border-radius: 50%; background: var(--border); color: var(--muted); font-size: 10px; font-weight: 700; cursor: pointer; margin-left: 5px; vertical-align: middle; }
+  .q:hover { color: var(--text); }
+  #hintTip { position: fixed; display: none; background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 8px 12px; font-size: 12px; color: var(--text); max-width: 300px; z-index: 300; box-shadow: 0 6px 20px rgba(0,0,0,.3); line-height: 1.4; }
   @media (max-width: 640px) { body { padding: 12px; } .card .value { font-size: 20px; } }
 </style>
 </head>
@@ -85,6 +97,7 @@
     <button class="btn-ghost active" data-t="dash" onclick="switchTab('dash',this)">Дашборд</button>
     <button class="btn-ghost" data-t="log" onclick="switchTab('log',this)">Журнал</button>
     <button class="btn-ghost" data-t="req" onclick="switchTab('req',this)">Запросы</button>
+    <button class="btn-ghost" data-t="conn" onclick="switchTab('conn',this)">Клиенты</button>
     <button class="btn-ghost" data-t="settings" onclick="switchTab('settings',this)" style="margin-left:auto">⚙ Настройки</button>
   </div>
 
@@ -99,6 +112,8 @@
           <button class="btn-ghost active" data-f="all" onclick="setFilter('all',this)">Все</button>
           <button class="btn-ghost" data-f="alive" onclick="setFilter('alive',this)">Живые</button>
           <button class="btn-ghost" data-f="dead" onclick="setFilter('dead',this)">Мёртвые</button>
+          <button class="btn-ghost" data-f="notdead" onclick="setFilter('notdead',this)">Не мёртвые</button>
+          <button class="btn-ghost" data-f="checking" onclick="setFilter('checking',this)">Проверяемые</button>
         </div>
         <span class="meta" id="poolMeta"></span>
       </div>
@@ -126,6 +141,20 @@
     </div>
   </div>
 
+  <div class="panel" id="connPanel" style="display:none;margin-top:14px">
+    <div class="panel-head"><h2>Текущие подключения</h2><span class="meta" id="connMeta"></span></div>
+    <div class="scroll" style="max-height:480px">
+      <table id="connTable">
+        <thead><tr><th>Клиент</th><th>Протокол</th><th>Цель</th><th>Через upstream</th><th>Подключён</th></tr></thead>
+        <tbody id="connBody"><tr><td colspan="5" class="empty">Загрузка…</td></tr></tbody>
+      </table>
+    </div>
+    <div class="sub" style="padding:8px 16px;font-size:12px;color:var(--muted)">
+      Живой снимок TCP-соединений к портам прокси. Для SOCKS5 указаны точные цель и upstream;
+      для HTTP/HTTPS — последняя цель из access.log (у активного туннеля совпадает с текущей).
+    </div>
+  </div>
+
   <div class="panel" id="settingsPanel" style="display:none;margin-top:14px">
     <div class="panel-head"><h2>Настройки</h2><button class="btn-primary" onclick="saveSettings()">💾 Сохранить</button></div>
     <div style="padding:16px;display:grid;gap:14px">
@@ -141,7 +170,7 @@
         <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Ensure pool интервал (сек)</label><input id="set_ensure_interval" type="number" min="30" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
         <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Pool guard интервал (сек)</label><input id="set_guard_interval" type="number" min="10" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
         <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Мин. пул (sync)</label><input id="set_min_pool" type="number" min="1" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
-        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Макс. пул</label><input id="set_max_pool" type="number" min="10" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
+        <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Макс. пул<span class="q" onclick="showHint(this,'−1 = без ограничений: при синхронизации верифицируются все кандидаты из источников, итоговый пул не обрезается')">?</span></label><input id="set_max_pool" type="number" min="-1" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
         <div><label style="font-size:12px;color:var(--muted);display:block;margin-bottom:4px">Порог живых при запросе</label><input id="set_low_alive" type="number" min="1" style="width:100%;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px"></div>
       </div>
       <div class="sub" style="font-size:12px;color:var(--muted)">Настройки применяются без рестарта. Sync-источники: TXT (ip:port или scheme://ip:port) или JSON.</div>
@@ -158,6 +187,10 @@
     </div>
   </div>
 </div>
+<div class="overlay" id="proxyOverlay" onclick="if(event.target===this)closeProxyCard()">
+  <div class="pcard" id="proxyCard"></div>
+</div>
+<div id="hintTip"></div>
 <div class="toast" id="toast"></div>
 
 <script>
@@ -274,9 +307,11 @@ async function refreshStats() {
     $('#stats').innerHTML = `
       <div class="card" id="serverCard"><div class="label">Сервер</div><div class="value" style="font-size:18px">
         <span class="badge ${srv.cls}">${srv.text}</span></div>
-        <div class="sub">uptime ${fmtUptime(stats.uptime_seconds)}</div></div>
+        <div class="sub">${srv.sub || ('uptime ' + fmtUptime(stats.uptime_seconds))}</div></div>
       <div class="card"><div class="label">Пул</div><div class="value">${stats.pool_size}</div>
         <div class="sub">${stats.working_pool_size} валидных</div></div>
+      <div class="card" style="cursor:pointer" title="Показать текущие подключения" onclick="switchTab('conn',document.querySelector('[data-t=conn]'))"><div class="label">Клиенты</div><div class="value">${stats.active_users || 0}</div>
+        <div class="sub">подключено сейчас →</div></div>
       <div class="card"><div class="label">Ping средний</div><div class="value">${Math.round(stats.avg_latency_ms)}<small style="font-size:13px;color:var(--muted)"> мс</small></div>
         <div class="sub">лучший ${Math.round(stats.best_latency_ms)} мс</div></div>
       <div class="card"><div class="label">Squid</div><div class="value">
@@ -302,10 +337,22 @@ async function refreshStats() {
   }
 }
 
+const SYNC_STAGES = {
+  fetch: 'загрузка источников',
+  verify: 'верификация кандидатов',
+  rank: 'ранжирование',
+  save: 'сохранение пула и перезагрузка Squid',
+};
 // Статус сервера: офлайн / обновление (sync) / проверка (health) / онлайн
 function serverStatus(stats) {
-  if (backendDown) return {cls: 'bad', text: 'офлайн'};
-  if (stats.sync_running) return {cls: 'warn pulse', text: 'обновление'};
+  if (backendDown) return {cls: 'bad', text: 'офлайн', sub: 'нет связи с backend'};
+  if (stats.sync_running) {
+    const st = stats.sync_stage || 'fetch';
+    let sub = 'этап: ' + (SYNC_STAGES[st] || st);
+    const pr = stats.sync_progress || {};
+    if (pr.total) sub += ` · ${pr.done || 0}/${pr.total}`;
+    return {cls: 'warn pulse', text: 'обновление', sub};
+  }
   const hc = stats.health_check || {};
   if (hc.in_progress) return {cls: 'warn pulse', text: 'проверка'};
   return {cls: 'ok', text: 'онлайн'};
@@ -334,8 +381,22 @@ function hcBadge(p) {
     return `<span class="badge bad" style="font-size:11px">fail</span>`;
   return '<span style="color:var(--muted)">—</span>';
 }
-function hcCell(p) {
-  return `${hcBadge(p)} <button class="btn-ghost btn-icon" title="Проверить сейчас" onclick="checkOne('${p.ip}',${p.port},this)">✓</button>`;
+// Объединённая ячейка «Статус»: бейдж статуса + latency health-check'а + кнопка проверки
+function statusCell(p) {
+  const btn = `<button class="btn-ghost btn-icon" title="Проверить сейчас" onclick="checkOne('${p.ip}',${p.port},this)">✓</button>`;
+  if (isChecking(p))
+    return `<span class="dot unk"></span><span class="badge warn pulse">проверяется</span> <span style="color:var(--muted);font-size:11px">…</span> ${btn}`;
+  const st = p.last_check_status;
+  if (st === 'alive') {
+    const ms = Number.isFinite(p.remote_latency_ms)
+      ? ` <span class="mono" style="font-size:11px;color:var(--muted)">${Math.round(p.remote_latency_ms)} мс</span>` : '';
+    return `<span class="dot ok"></span><span class="badge ok">живой</span>${ms} ${btn}`;
+  }
+  if (st === 'dead')
+    return `<span class="dot bad"></span><span class="badge bad">мёртвый</span> ${btn}`;
+  if (st === 'synced')
+    return `<span class="dot unk"></span><span class="badge warn">синхронизирован</span> ${btn}`;
+  return `<span class="dot unk"></span><span class="badge warn">не проверен</span> ${btn}`;
 }
 async function checkOne(ip, port, btn) {
   const key = `${ip}:${port}`;
@@ -379,22 +440,28 @@ function protoBadge(p) {
 }
 const numOrInf = v => { const n = Number(v); return Number.isFinite(n) ? n : Infinity; };
 const POOL_COLS = [
-  {key:'proxy',   label:'Прокси',       val:r=>r.key,                                    text:r=>r.key,                          html:r=>`<td class="mono">${r.p.ip}:${r.p.port}</td>`},
+  {key:'proxy',   label:'Прокси',       val:r=>r.key,                                    text:r=>r.key,                          html:r=>`<td class="mono">${r.p.ip}:${r.p.port} <button class="btn-ghost btn-icon" title="Карточка прокси" onclick="openProxyCard('${r.key}')">ⓘ</button></td>`},
   {key:'proto',   label:'Протокол',     val:r=>r.p.protocol||'http',                     text:r=>r.p.protocol||'http',           html:r=>`<td>${protoBadge(r.p)}</td>`},
   {key:'ping',    label:'Ping',         val:r=>numOrInf(r.p.latency_ms),                 text:r=>Number.isFinite(r.p.latency_ms)?Math.round(r.p.latency_ms)+' мс':'—', html:r=>`<td class="mono">${Number.isFinite(r.p.latency_ms)?Math.round(r.p.latency_ms)+' мс':'—'}</td>`},
   {key:'rank',    label:'Ранг',         val:r=>numOrInf(r.p.rank),                       text:r=>'#'+(r.p.rank||'—'),             html:r=>`<td class="mono">#${r.p.rank}</td>`},
   {key:'exitip',  label:'Внешний IP',   val:r=>r.p.exit_ip||'',                       text:r=>r.p.exit_ip||'',                  html:r=>`<td class="mono">${r.p.exit_ip || '—'}</td>`},
   {key:'added',   label:'Добавлен',     val:r=>r.p.added_at||'',                         text:r=>fmtTime(r.p.added_at),          html:r=>`<td class="mono">${fmtTime(r.p.added_at)}</td>`},
-  {key:'hc',      label:'Health check', val:r=>hcSortVal(r.p),                             text:r=>hcText(r.p),                      html:r=>`<td>${hcCell(r.p)}</td>`},
   {key:'checked', label:'Проверен',     val:r=>r.p.last_check_at||'',                    text:r=>fmtTime(r.p.last_check_at),     html:r=>`<td class="mono">${fmtTime(r.p.last_check_at)}</td>`},
-  {key:'status',  label:'Статус',       val:r=>r.p.last_check_status||'',                text:r=>statusText(r.p),                html:r=>`<td>${statusBadge(r.p)}</td>`},
+  {key:'sessions',label:'Туннели',      val:r=>r.p.active_sessions||0,                  text:r=>String(r.p.active_sessions||0), html:r=>`<td class="mono" title="Активные upstream-соединения через этот прокси">${r.p.active_sessions||0}</td>`},
+  {key:'status',  label:'Статус',       val:r=>r.p.last_check_status||'',                text:r=>statusText(r.p),                html:r=>`<td>${statusCell(r.p)}</td>`},
 ];
 
 function renderPool() {
   const allRows = Object.entries(poolCache)
-    .filter(([k,p]) =>
-      filter === 'all' || (filter === 'alive' ? p.last_check_status === 'alive' : p.last_check_status === 'dead')
-    )
+    .filter(([k,p]) => {
+      const s = p.last_check_status;
+      if (filter === 'all') return true;
+      if (filter === 'alive') return s === 'alive';
+      if (filter === 'dead') return s === 'dead';
+      if (filter === 'notdead') return s !== 'dead';
+      if (filter === 'checking') return isChecking(p);
+      return true;
+    })
     .map(([key,p]) => ({key, p}));
   const rows = tableRows('pool', allRows);
   $('#poolMeta').textContent = `${rows.length} из ${Object.keys(poolCache).length}`;
@@ -421,9 +488,11 @@ function switchTab(t, btn) {
   $('#dashContent').style.display = t === 'dash' ? '' : 'none';
   $('#logPanel').style.display = t === 'log' ? '' : 'none';
   $('#reqPanel').style.display = t === 'req' ? '' : 'none';
+  $('#connPanel').style.display = t === 'conn' ? '' : 'none';
   $('#settingsPanel').style.display = t === 'settings' ? '' : 'none';
   if (t === 'log') refreshEvents();
   if (t === 'req') refreshRequests();
+  if (t === 'conn') refreshConnections();
   if (t === 'settings') loadSettings();
 }
 
@@ -471,14 +540,14 @@ const EV_COLS = [
   {key:'kind',    label:'Тип',       val:e=>e.kind||'',                    text:e=>e.kind||'',                            html:e=>`<td>${e.kind === 'request'
       ? `<span class="badge" style="font-size:11px;background:var(--accent);color:#fff">${e.proto || 'req'}</span>`
       : `<span class="badge" style="font-size:11px;background:var(--border);color:var(--text)">${e.kind}</span>`}</td>`},
-  {key:'client',  label:'Клиент',    val:e=>e.client||'',                  text:e=>e.client||'—',                         html:e=>`<td>${e.client ? `<span class="mono">${e.client}</span>` : '—'}</td>`},
+  {key:'client',  label:'Клиент → Цель', val:e=>`${e.client||''} ${e.dst||''}`,       text:e=>`${e.client||''} ${e.dst||''}`,       html:e=>`<td>${e.client ? `<span class="mono">${e.client}</span>` : '—'}${e.dst ? ` <span style="color:var(--muted)">→</span> <span class="mono">${e.dst}</span>` : ''}</td>`},
   {key:'level',   label:'Уровень',   val:e=>e.level||'',                   text:e=>e.level||'',                           html:e=>`<td><span class="badge ${e.level === 'error' ? 'bad' : e.level === 'warn' ? 'warn' : 'ok'}" style="font-size:11px">${e.level}</span></td>`},
   {key:'message', label:'Сообщение', val:e=>e.message||'',                 text:e=>e.message||'',                         html:e=>`<td>${e.message}</td>`},
 ];
 const REQ_COLS = [
   {key:'time',    label:'Время',     val:e=>e.ts,                          text:e=>fmtDT(e.ts),                          html:e=>`<td class="mono">${fmtDT(e.ts)}</td>`},
   {key:'proto',   label:'Протокол',  val:e=>e.proto||'req',                text:e=>e.proto||'req',                        html:e=>`<td><span class="badge" style="font-size:11px;background:var(--accent);color:#fff">${e.proto || 'req'}</span></td>`},
-  {key:'client',  label:'Клиент',    val:e=>e.client||'',                  text:e=>e.client||'—',                         html:e=>`<td class="mono">${e.client || '—'}</td>`},
+  {key:'client',  label:'Клиент → Цель', val:e=>`${e.client||''} ${e.dst||''}`,       text:e=>`${e.client||''} ${e.dst||''}`,       html:e=>`<td class="mono">${e.client || '—'}${e.dst ? ` → ${e.dst}` : ''}</td>`},
   {key:'level',   label:'Уровень',   val:e=>e.level||'',                   text:e=>e.level||'',                           html:e=>`<td><span class="badge ${e.level === 'error' ? 'bad' : e.level === 'warn' ? 'warn' : 'ok'}" style="font-size:11px">${e.level}</span></td>`},
   {key:'message', label:'Запрос',    val:e=>e.message||'',                 text:e=>e.message||'',                         html:e=>`<td>${e.message}</td>`},
 ];
@@ -517,15 +586,94 @@ async function refreshRequests() {
   } catch(e) { console.error(e); }
 }
 
+// --- Текущие подключения ---
+const CONN_COLS = [
+  {key:'client',  label:'Клиент',       val:c=>c.client||'',                text:c=>c.client||'',                       html:c=>`<td class="mono">${c.client || '—'}</td>`},
+  {key:'proto',   label:'Протокол',     val:c=>c.proto||'',                 text:c=>c.proto||'',                        html:c=>`<td><span class="badge" style="font-size:11px;background:var(--accent);color:#fff">${c.proto || '—'}</span></td>`},
+  {key:'dest',    label:'Цель',         val:c=>c.dest||'',                  text:c=>c.dest||'',                         html:c=>`<td class="mono">${c.dest || '—'}</td>`},
+  {key:'upstream',label:'Через upstream',val:c=>`${c.upstream||''} ${c.upstream_proto||''}`, text:c=>`${c.upstream||''} ${c.upstream_proto||''}`,
+   html:c=>c.upstream ? `<td class="mono">${c.upstream} <span style="color:var(--muted);font-size:11px">${c.upstream_proto||''}</span></td>` : '<td>—</td>'},
+  {key:'since',   label:'Подключён',    val:c=>c.since||0,                 text:c=>c.since ? fmtDT(c.since) : '',     html:c=>`<td class="mono">${c.since ? fmtDT(c.since) : '—'}</td>`},
+];
+let connCache = [];
+
+function renderConnections() {
+  const rows = tableRows('connections', connCache);
+  updateHead('connections', 'connTable');
+  $('#connBody').innerHTML = rows.length ? rows.map(c =>
+    `<tr>${CONN_COLS.map(col => col.html(c)).join('')}</tr>`).join('')
+    : '<tr><td colspan="5" class="empty">Нет активных подключений</td></tr>';
+}
+
+async function refreshConnections() {
+  try {
+    const d = await fetch('/api/connections').then(r => r.json());
+    connCache = d.connections || [];
+    $('#connMeta').textContent = `${d.total || 0} подключений`;
+    renderConnections();
+  } catch(e) { console.error(e); }
+}
+
+// --- Карточка прокси ---
+const fmtMs = v => Number.isFinite(v) ? Math.round(v) + ' мс' : '—';
+function openProxyCard(key) {
+  const p = poolCache[key];
+  if (!p) return;
+  const rows = [
+    ['Адрес', `${p.ip}:${p.port}`],
+    ['Протокол', p.protocol || 'http'],
+    ['Ping — отклик прокси', fmtMs(p.latency_ms)],
+    ['Health check — ответ хоста', fmtMs(p.remote_latency_ms)],
+    ['Внешний IP', p.exit_ip || '—'],
+    ['Ранг', p.rank ? '#' + p.rank : '—'],
+    ['Статус', statusText(p)],
+    ['Health check', hcText(p) || '—'],
+    ['Squid', p.squid_usable ? 'используется (HTTP-порт)' : 'нет'],
+    ['Туннели', String(p.active_sessions || 0)],
+    ['Добавлен', fmtTime(p.added_at)],
+    ['Последняя проверка', fmtTime(p.last_check_at)],
+  ];
+  const clients = p.clients || [];
+  $('#proxyCard').innerHTML = `
+    <h3><span class="mono">${p.ip}:${p.port}</span>
+      <button class="btn-ghost btn-icon" title="Закрыть" onclick="closeProxyCard()">✕</button></h3>
+    <div>${rows.map(([k,v]) =>
+      `<div class="prow"><span class="k">${k}</span><span class="v">${v}</span></div>`).join('')}</div>
+    <div class="cltitle">Клиенты (${clients.length})${p.squid_usable ? ' · для Squid-клиентов атрибуция недоступна' : ''}</div>
+    ${clients.length
+      ? clients.map(c => `<div class="cli">${c}</div>`).join('')
+      : '<div style="color:var(--muted);font-size:12px">нет активных подключений</div>'}`;
+  $('#proxyOverlay').classList.add('show');
+}
+function closeProxyCard() { $('#proxyOverlay').classList.remove('show'); }
+
+// --- Всплывающая подсказка по клику на «?» ---
+function showHint(el, text) {
+  const t = $('#hintTip');
+  t.textContent = text;
+  t.style.display = 'block';
+  const r = el.getBoundingClientRect();
+  t.style.left = Math.min(r.left + r.width / 2, innerWidth - 160) + 'px';
+  t.style.top = (r.bottom + 6) + 'px';
+  t.style.transform = 'translateX(-50%)';
+}
+document.addEventListener('click', e => {
+  const tip = $('#hintTip');
+  if (tip.style.display !== 'none' && !e.target.closest('.q') && e.target.id !== 'hintTip')
+    tip.style.display = 'none';
+});
+
 initTable('pool', 'poolTable', POOL_COLS);
 initTable('events', 'eventTable', EV_COLS);
 initTable('requests', 'reqTable', REQ_COLS);
+initTable('connections', 'connTable', CONN_COLS);
 T.pool.render = renderPool;
 T.pool.sort = 'rank'; // дефолтная сортировка пула — по рангу
 T.events.render = renderEvents;
 T.requests.render = renderRequests;
+T.connections.render = renderConnections;
 
-async function refresh() { await Promise.all([refreshStats(), refreshPool()]); if ($('#logPanel').style.display !== 'none') refreshEvents(); if ($('#reqPanel').style.display !== 'none') refreshRequests(); }
+async function refresh() { await Promise.all([refreshStats(), refreshPool()]); if ($('#logPanel').style.display !== 'none') refreshEvents(); if ($('#reqPanel').style.display !== 'none') refreshRequests(); if ($('#connPanel').style.display !== 'none') refreshConnections(); }
 refresh();
 setInterval(refresh, 10000);
 </script>

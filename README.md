@@ -22,14 +22,14 @@
 ```
                 ┌──────────────────────── Docker container ────────────────────────┐
                 │                                                                  │
- клиенты ──────>│  Squid :3128 (http/https CONNECT, parents = пул)                  │
+ клиенты ──────>│  Squid :3128 (http/https CONNECT, parents = пул)                 │
  (http/socks5)  │  SOCKS5 :1080 (Python-форвардер → upstream любого протокола)     │
                 │         │                                                        │
                 │         ▼                                                        │
-                │  app/ (Python): sync → verify → rank → pool → health_check        │
+                │  app/ (Python): sync → verify → rank → pool → health_check       │
                 │         │                                                        │
                 │         ▼                                                        │
-                │  data/proxy_pool.json  ◄─── REST API :9000 + Web UI               │
+                │  data/proxy_pool.json  ◄─── REST API :9000 + Web UI              │
                 └──────────────────────────────────────────────────────────────────┘
                           ▲                                    ▲
               публичные списки прокси                внешние хосты

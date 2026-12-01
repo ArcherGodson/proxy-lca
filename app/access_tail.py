@@ -8,6 +8,7 @@ Squid пишет access.log в native-формате; этот таск чита
 import asyncio
 import logging
 import os
+import re
 import time
 
 from app import state
@@ -23,16 +24,26 @@ ALIVE_CHECK_INTERVAL = 5.0
 _last_alive_check = 0.0
 
 
-def _parse_line(line: str) -> tuple[str, str, str] | None:
-    """Разобрать строку access.log -> (client, message, level)."""
+def _dst_from_url(url: str) -> str:
+    """Назначение из URL access.log: CONNECT 'host:port' или 'http://host[:port]/...'."""
+    if "://" not in url:
+        return url
+    m = re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*://([^/:?#]+)(?::(\d+))?", url)
+    if not m:
+        return url
+    return m.group(1) + (":" + m.group(2) if m.group(2) else "")
+
+
+def _parse_line(line: str) -> tuple[str, str, str, str] | None:
+    """Разобрать строку access.log -> (client, dst, message, level)."""
     parts = line.split()
-    # squid native: ts elapsed client result bytes method url hier type
+    # squid native: ts elapsed client(ip:port) result bytes method url hier parent type
     if len(parts) < 7:
         return None
     client, result, method, url = parts[2], parts[3], parts[5], parts[6]
     status = result.rsplit("/", 1)[-1]
     level = "info" if status.startswith("2") else "warn"
-    return client, f"{method} {url} → {status}", level
+    return client, _dst_from_url(url), f"{method} {url} → {status}", level
 
 
 def _check_pool_level() -> None:
@@ -77,11 +88,18 @@ async def tail_access_log() -> None:
                     for line in data[: nl + 1].decode("utf-8", "replace").splitlines():
                         parsed = _parse_line(line)
                         if parsed:
-                            client, message, level = parsed
+                            client, dst, message, level = parsed
                             add_event(
                                 "request", message, level,
-                                proto="http", client=client,
+                                proto="http", client=client, dst=dst,
                             )
+                            state.squid_dests[client] = (dst, time.time())
+                            if len(state.squid_dests) > 5000:
+                                cutoff = time.time() - 600
+                                state.squid_dests = {
+                                    k: v for k, v in state.squid_dests.items()
+                                    if v[1] > cutoff
+                                }
         except OSError:
             pass
         _check_pool_level()

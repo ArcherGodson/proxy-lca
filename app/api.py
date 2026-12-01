@@ -10,7 +10,7 @@ from typing import Optional
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from app import state
+from app import conntrack, state
 from app.event_log import add_event
 from app.health_check import get_health_metrics, health_state
 from app.runtime import run_health_check, run_sync_cycle
@@ -36,6 +36,8 @@ class ProxyInfo(BaseModel):
     squid_usable: bool = False
     exit_ip: Optional[str] = None
     remote_latency_ms: Optional[float] = None
+    active_sessions: int = 0
+    clients: list[str] = []
 
 
 class PoolResponse(BaseModel):
@@ -65,8 +67,11 @@ class StatsResponse(BaseModel):
     last_sync: Optional[str]
     synced: bool = False
     sync_running: bool = False
+    sync_stage: str = ""
+    sync_progress: dict = {}
     total_pool_size: int
     working_pool_size: int
+    active_users: int = 0
     health_check: HealthCheckMetrics
 
 
@@ -79,7 +84,7 @@ class SyncRequest(BaseModel):
 app = FastAPI(
     title="Proxy for Low-connectivity areas",
     description="HTTP/HTTPS/SOCKS5 proxy with auto-synced upstream pool",
-    version="1.0.0",
+    version="1.1.0",
 )
 
 @app.on_event("startup")
@@ -151,6 +156,7 @@ async def get_pool():
     # повторяем эту логику, чтобы показать, какие прокси реально в Squid.
     squid_usable: dict[str, bool] = {}
     seen_squid_ips: set[str] = set()
+    _users, per_upstream = conntrack.snapshot(proxies)
     for p in proxies:
         key = f"{p.get('ip')}:{p.get('port')}"
         proto = str(p.get("protocol", "http")).lower()
@@ -196,6 +202,11 @@ async def get_pool():
             squid_usable=squid_usable.get(key, False),
             exit_ip=p.get("exit_ip"),
             remote_latency_ms=_finite_or_none(p.get("remote_latency_ms")),
+            active_sessions=(
+                per_upstream.get(key, 0)
+                + state.upstream_sessions.get(key, 0)
+            ),
+            clients=sorted(state.upstream_clients.get(key, ())),
         )
 
     return PoolResponse(
@@ -203,6 +214,64 @@ async def get_pool():
         total=len(result),
         proxies=result,
     )
+
+
+@app.get("/api/connections", tags="sessions")
+async def get_connections():
+    """Текущие клиентские подключения (live-снимок).
+
+    SOCKS5-сессии обогащаются точными данными (цель, upstream, время).
+    Squid-клиенты — только ip:port и последняя цель из access.log
+    (для активного CONNECT-туннеля это и есть текущая цель).
+    """
+    proto_by_key = {
+        f"{p.get('ip')}:{p.get('port')}": str(p.get("protocol", "http"))
+        for p in state.pool
+    }
+    now = time.time()
+    out: list[dict] = []
+    seen: set[str] = set()
+
+    for c in conntrack.client_connections():
+        ep = c["client"]
+        seen.add(ep)
+        row = {
+            "client": ep,
+            "proto": c["proto"],
+            "dest": "",
+            "upstream": "",
+            "upstream_proto": "",
+            "since": None,
+        }
+        sess = state.client_sessions.get(ep)
+        if sess:
+            row.update(
+                dest=sess.get("dest", ""),
+                upstream=sess.get("upstream", ""),
+                upstream_proto=proto_by_key.get(sess.get("upstream", ""), ""),
+                since=sess.get("since"),
+            )
+        else:
+            sd = state.squid_dests.get(ep)
+            if sd and now - sd[1] < 300:
+                row["dest"] = sd[0]
+        out.append(row)
+
+    # SOCKS5-сессии, не попавшие в /proc-снимок (редко, но возможно)
+    for ep, sess in state.client_sessions.items():
+        if ep in seen:
+            continue
+        out.append({
+            "client": ep,
+            "proto": "socks5",
+            "dest": sess.get("dest", ""),
+            "upstream": sess.get("upstream", ""),
+            "upstream_proto": proto_by_key.get(sess.get("upstream", ""), ""),
+            "since": sess.get("since"),
+        })
+
+    out.sort(key=lambda r: (r["client"], r["proto"]))
+    return {"connections": out, "total": len(out)}
 
 
 @app.get("/api/stats", response_model=StatsResponse, tags="stats")
@@ -220,6 +289,7 @@ async def get_stats():
         avg_lat = 0
         best_lat = 0
 
+    active_users, _per_upstream = conntrack.snapshot(proxies)
     health_metrics = get_health_metrics(len(proxies), len([p for p in proxies if p.get("valid")]))
 
     return StatsResponse(
@@ -235,8 +305,11 @@ async def get_stats():
         ),
         synced=state.last_sync is not None,
         sync_running=state.sync_running,
+        sync_stage=state.sync_stage,
+        sync_progress=state.sync_progress,
         total_pool_size=len(proxies),
         working_pool_size=len([p for p in proxies if p.get("valid")]),
+        active_users=active_users,
         health_check=HealthCheckMetrics(**health_metrics),
     )
 

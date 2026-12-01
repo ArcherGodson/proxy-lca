@@ -43,7 +43,9 @@ always_direct deny all
 forwarded_for delete
 
 # --- Logging ---
-access_log /var/log/squid/access.log squid
+# Клиент в виде ip:port — нужен журналу запросов для идентификации src.
+logformat lca %ts.%03tu %6tr %>a:%>p %Ss/%03>Hs %<st %rm %ru - - -
+access_log /var/log/squid/access.log lca
 
 # --- Misc ---
 refresh_pattern ^ftp 1440 20% 10080

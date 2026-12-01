@@ -57,7 +57,8 @@ def _coerce(key: str, value: Any) -> Any:
         return value
     if key in INT_KEYS:
         v = int(value)
-        if v <= 0:
+        # max_pool_size = -1 — синхронизация без ограничений по количеству
+        if v <= 0 and not (key == "max_pool_size" and v == -1):
             raise ValueError(f"{key} must be > 0")
         return v
     raise KeyError(key)

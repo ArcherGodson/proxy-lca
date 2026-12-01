@@ -205,6 +205,8 @@ class SOCKS5Handler:
         client_ip: str = "?",
     ):
         """Перенаправить трафик через прокси из пула с fallback."""
+        peer = writer_client.get_extra_info("peername")
+        client_ep = f"{peer[0]}:{peer[1]}" if peer else client_ip
         # Пробуем не более MAX_ATTEMPTS прокси за один запрос,
         # чтобы не ждать слишком долго на мёртвых прокси.
         proxies = self._get_all_proxies()[:15]
@@ -227,7 +229,8 @@ class SOCKS5Handler:
                 f"{dest_addr}:{dest_port} — нет прокси в пуле",
                 "warn",
                 proto="socks5",
-                client=client_ip,
+                client=client_ep,
+                dst=f"{dest_addr}:{dest_port}",
             )
             self._send_reply(writer_client, REP_GENERAL)
             writer_client.close()
@@ -252,6 +255,7 @@ class SOCKS5Handler:
                         proxy_ip, proxy_port, proxy.get("protocol", "http"), dest_addr, dest_port)
 
             writer_proxy = None
+            session_open = False
 
             try:
                 # Устанавливаем туннель до цели через upstream-прокси
@@ -274,6 +278,16 @@ class SOCKS5Handler:
 
                 # Туннель установлен — отмечаем прокси живым
                 state.set_proxy_health(health_key, True)
+                state.upstream_sessions[health_key] = (
+                    state.upstream_sessions.get(health_key, 0) + 1
+                )
+                session_open = True
+                state.upstream_clients.setdefault(health_key, set()).add(client_ep)
+                state.client_sessions[client_ep] = {
+                    "dest": f"{dest_addr}:{dest_port}",
+                    "upstream": health_key,
+                    "since": time.time(),
+                }
                 logger.info("SOCKS5 CONNECT OK %s:%d via %s:%d (%s)",
                             dest_addr, dest_port, proxy_ip, proxy_port,
                             proxy.get("protocol", "http"))
@@ -282,7 +296,8 @@ class SOCKS5Handler:
                     f"{dest_addr}:{dest_port} via {proxy_ip}:{proxy_port} ({proxy.get('protocol', 'http')})",
                     "info",
                     proto="socks5",
-                    client=client_ip,
+                    client=client_ep,
+                    dst=f"{dest_addr}:{dest_port}",
                 )
                 self._send_reply(writer_client, REP_SUCCESS)
                 await writer_client.drain()
@@ -308,6 +323,16 @@ class SOCKS5Handler:
                         writer_proxy.close()
                 except Exception:
                     pass
+                if session_open and health_key in state.upstream_sessions:
+                    state.upstream_sessions[health_key] -= 1
+                    if state.upstream_sessions[health_key] <= 0:
+                        del state.upstream_sessions[health_key]
+                    clients = state.upstream_clients.get(health_key)
+                    if clients is not None:
+                        clients.discard(client_ep)
+                        if not clients:
+                            del state.upstream_clients[health_key]
+                    state.client_sessions.pop(client_ep, None)
 
         # Все прокси не сработали. Синхронизацию запрашиваем только если
         # были сбои на стороне прокси — мёртвая цель sync не лечит.
@@ -318,7 +343,8 @@ class SOCKS5Handler:
             f"{dest_addr}:{dest_port} — все прокси недоступны ({last_error})",
             "error",
             proto="socks5",
-            client=client_ip,
+            client=client_ep,
+            dst=f"{dest_addr}:{dest_port}",
         )
         logger.error("SOCKS5: All proxies failed for %s:%d, last error: %s", dest_addr, dest_port, last_error)
         self._send_reply(writer_client, REP_CONN_REFUSED)
