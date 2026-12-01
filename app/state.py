@@ -26,12 +26,34 @@ main_loop = None
 # Идёт ли сейчас sync — защита от параллельных запусков.
 sync_running: bool = False
 
+# Текущий этап sync и прогресс: {"stage": "fetch|verify|rank|save",
+# "done": int, "total": int} — для отображения в UI.
+sync_stage: str = ""
+sync_progress: dict = {}
+
 # Счётчики попыток sync для журнала: попытка N, подряд идущие неудачи.
 sync_attempts: int = 0
 sync_failures: int = 0
 
 # Ключи «ip:port» прокси, проверяемых прямо сейчас по запросу из UI.
 checking_keys: set = set()
+
+# Активные SOCKS5-туннели через upstream: "ip:port" -> число активных
+# relay-сессий. Точнее /proc-счётчика: upstream-коннект форвардера
+# короткоживущий и может не попасть в периодический снимок.
+upstream_sessions: dict[str, int] = {}
+
+# Клиентские эндпоинты ("ip:port"), сейчас привязанные к upstream:
+# "ip:port" прокси -> set("ip:port" клиентов). Заполняет SOCKS5-форвардер.
+upstream_clients: dict[str, set] = {}
+
+# Активные SOCKS5-туннели: "ip:port" клиента -> {"dest", "upstream", "since"}.
+# Один SOCKS5-коннект клиента = один туннель, ip:port уникален.
+client_sessions: dict[str, dict] = {}
+
+# Последняя цель Squid-клиента по access.log: "ip:port" -> (dst, timestamp).
+# Приблизительная атрибуция: для живого CONNECT-туннеля совпадает с целью.
+squid_dests: dict[str, tuple[str, float]] = {}
 
 # Планировщик и хук применения новых настроек (выставляет main()).
 scheduler = None

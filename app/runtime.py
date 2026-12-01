@@ -51,6 +51,8 @@ async def run_sync_cycle(source_url: Optional[str] = None) -> None:
     async with _lock:
         state.sync_running = True
         state.sync_attempts += 1
+        state.sync_stage = "fetch"
+        state.sync_progress = {}
         attempt = state.sync_attempts
         sources = setting("sync_sources")
         add_event("sync", f"Sync attempt #{attempt} started: {source_url or sources}")
@@ -62,7 +64,9 @@ async def run_sync_cycle(source_url: Optional[str] = None) -> None:
                 raw = await fetch_all_proxies(sources)
             logger.info("Step 1/4: fetched %d proxies", len(raw))
 
-            verify_limit = min(len(raw), setting("max_pool_size") * 50)
+            max_pool = int(setting("max_pool_size"))
+            # max_pool_size <= 0 — без ограничений: верифицируем всех кандидатов
+            verify_limit = len(raw) if max_pool <= 0 else min(len(raw), max_pool * 50)
             if len(raw) > verify_limit:
                 logger.info("Limiting to %d proxies for verification", verify_limit)
                 # Чередуем протоколы (round-robin), чтобы socks-списки
@@ -78,13 +82,24 @@ async def run_sync_cycle(source_url: Optional[str] = None) -> None:
                     if p is not None
                 ][:verify_limit]
 
-            valid = await verify_pool(raw, existing_pool=state.pool)
+            state.sync_stage = "verify"
+
+            def _progress(done: int, total: int) -> None:
+                state.sync_progress = {"done": done, "total": total}
+
+            valid = await verify_pool(
+                raw, existing_pool=state.pool, progress_cb=_progress
+            )
+            state.sync_progress = {}
             logger.info("Step 2/4: %d valid", len(valid))
 
-            ranked = rank_proxies(valid, max_size=setting("max_pool_size"))
+            state.sync_stage = "rank"
+            ranked = rank_proxies(valid, max_size=max_pool)
             logger.info("Step 3/4: ranked %d", len(ranked))
 
+            state.sync_stage = "save"
             await _write_pool(ranked, synced=True)
+            state.sync_stage = ""
             state.sync_failures = 0
             add_event("sync", f"Sync #{attempt} complete: {len(ranked)} proxies")
             logger.info("=== Sync cycle #%d complete ===", attempt)
@@ -98,6 +113,8 @@ async def run_sync_cycle(source_url: Optional[str] = None) -> None:
             logger.error("Sync cycle #%d failed", attempt, exc_info=True)
         finally:
             state.sync_running = False
+            state.sync_stage = ""
+            state.sync_progress = {}
 
 
 async def run_health_check() -> list:

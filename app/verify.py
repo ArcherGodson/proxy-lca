@@ -294,6 +294,7 @@ async def verify_pool(
     proxies: list[dict[str, Any]],
     existing_pool: Optional[list[dict[str, Any]]] = None,
     limit: int = CONNECTIONS_LIMIT,
+    progress_cb=None,
 ) -> list[dict[str, Any]]:
     """Параллельно проверить пул прокси.
 
@@ -306,10 +307,20 @@ async def verify_pool(
         Отфильтрованный список валидных прокси с измеренной задержкой.
     """
     semaphore = asyncio.Semaphore(limit)
+    total = len(proxies)
+    done = 0
 
     async def _verify(proxy: dict[str, Any]) -> dict[str, Any]:
+        nonlocal done
         async with semaphore:
-            return await verify_single(proxy, existing_pool)
+            result = await verify_single(proxy, existing_pool)
+        done += 1
+        if progress_cb is not None:
+            try:
+                progress_cb(done, total)
+            except Exception:
+                pass
+        return result
 
     tasks = [_verify(p) for p in proxies]
     results = await asyncio.gather(*tasks, return_exceptions=True)

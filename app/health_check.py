@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import ssl
 import time
 from typing import Any, Optional
 
@@ -17,8 +18,23 @@ HEALTH_CHECK_MIN_ALIVE = 10        # если >= 10 живых — остана�
 HEALTH_CHECK_TIMEOUT = 5           # таймаут проверки одного прокси (сек)
 HEALTH_CHECK_CONCURRENCY = 20      # параллельных проверок
 HEALTH_CHECK_URL = "https://web.telegram.org"  # URL для HTTP-проверки
-EXIT_IP_HOST = "api.ipify.org"                # сервис определения внешнего IP
+# IP-echo сервисы для определения exit_ip: пробуем по очереди,
+# т.к. отдельные прокси/сети могут резать конкретный хост или порт.
+# Сначала HTTPS (:443 — почти всегда разрешён через CONNECT/SOCKS),
+# затем HTTP (:80 — часто заблокирован бесплатными прокси).
+EXIT_IP_ENDPOINTS = [
+    ("api.ipify.org", "/", True),
+    ("checkip.amazonaws.com", "/", True),
+    ("ifconfig.me", "/ip", True),
+    ("icanhazip.com", "/", False),
+    ("ident.me", "/", False),
+    ("api.ipify.org", "/", False),
+]
+_EXIT_IP_TIMEOUT = 4.0  # на одну попытку к сервису
 _EXIT_IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+_EXIT_IP6_RE = re.compile(
+    r"\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\b"
+)
 
 
 class HealthCheckState:
@@ -68,40 +84,87 @@ class HealthCheckState:
 health_state = HealthCheckState()
 
 
+async def _read_response(reader: asyncio.StreamReader, limit: int = 16384) -> bytes:
+    """Прочитать HTTP-ответ целиком (с заголовками), с ограничением по размеру."""
+    chunks: list[bytes] = []
+    total = 0
+    while total < limit:
+        chunk = await reader.read(min(4096, limit - total))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        total += len(chunk)
+    return b"".join(chunks)
+
+
+def _extract_ip(data: bytes) -> Optional[str]:
+    """Достать IP из тела/заголовков ответа (plain text или JSON)."""
+    text = data.decode("latin-1", "replace")
+    m = _EXIT_IP_RE.search(text)
+    if m:
+        return m.group(0)
+    m6 = _EXIT_IP6_RE.search(text)
+    return m6.group(0) if m6 else None
+
+
+async def _try_exit_endpoint(
+    proxy: dict[str, Any], host: str, path: str, use_tls: bool, timeout: float
+) -> tuple[Optional[str], Optional[float]]:
+    """Один запрос к IP-echo сервису через туннель прокси.
+
+    use_tls=True — TLS поверх туннеля до :443 (start_tls, Python 3.11+).
+    """
+    start = time.monotonic()
+    port = 443 if use_tls else 80
+    conn, _reason = await upstream_connect(proxy, host, port, timeout=timeout)
+    if conn is None:
+        return None, None
+    reader, writer = conn
+    try:
+        if use_tls:
+            ctx = ssl.create_default_context()
+            await asyncio.wait_for(
+                writer.start_tls(ctx, server_hostname=host), timeout=timeout
+            )
+        # HTTP/1.0 + Connection: close — сервер обязан закрыть соединение
+        # и не использовать chunked-кодирование, упрощая чтение.
+        writer.write(
+            f"GET {path} HTTP/1.0\r\nHost: {host}\r\n"
+            "User-Agent: proxy-health/1.0\r\n"
+            "Accept: text/plain\r\n\r\n".encode()
+        )
+        await writer.drain()
+        data = await asyncio.wait_for(_read_response(reader), timeout)
+    finally:
+        try:
+            writer.close()
+            await writer.wait_closed()
+        except Exception:
+            pass
+    elapsed = (time.monotonic() - start) * 1000
+    ip = _extract_ip(data)
+    return (ip, round(elapsed, 2)) if ip else (None, None)
+
+
 async def _fetch_exit_info(
     proxy: dict[str, Any], timeout: float
 ) -> tuple[Optional[str], Optional[float]]:
-    """Запросить api.ipify.org через туннель прокси.
+    """Получить внешний IP, под которым прокси выходит в интернет.
 
-    Returns:
-        (exit_ip, remote_latency_ms) — внешний IP и время полного ответа
-        удалённого хоста через прокси. (None, None) при неудаче —
-        на валидность прокси не влияет.
+    Перебирает IP-echo сервисы, пока один не ответит. Время ответа
+    удалённого хоста через прокси возвращается вместе с IP.
+    Неудача не влияет на валидность прокси — возвращает (None, None).
     """
-    start = time.monotonic()
-    try:
-        conn, _reason = await upstream_connect(proxy, EXIT_IP_HOST, 80, timeout=timeout)
-        if conn is None:
-            return None, None
-        reader, writer = conn
+    for host, path, use_tls in EXIT_IP_ENDPOINTS:
         try:
-            writer.write(
-                f"GET / HTTP/1.1\r\nHost: {EXIT_IP_HOST}\r\n"
-                "User-Agent: proxy-health/1.0\r\nConnection: close\r\n\r\n".encode()
+            ip, latency = await _try_exit_endpoint(
+                proxy, host, path, use_tls, min(timeout, _EXIT_IP_TIMEOUT)
             )
-            await writer.drain()
-            data = await asyncio.wait_for(reader.read(), timeout)
-        finally:
-            try:
-                writer.close()
-                await writer.wait_closed()
-            except Exception:
-                pass
-        elapsed = (time.monotonic() - start) * 1000
-        match = _EXIT_IP_RE.search(data.decode("latin-1"))
-        return (match.group(0) if match else None), round(elapsed, 2)
-    except Exception:
-        return None, None
+            if ip:
+                return ip, latency
+        except Exception:
+            continue
+    return None, None
 
 
 async def check_proxy_health(proxy: dict[str, Any]) -> dict[str, Any]:
